@@ -1,0 +1,55 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Long Tail Doesn't Need More Tabs — It Needs Memory: Building TailLens and TailAgent on the CoinGecko API</title>
+<style>body{font-family:Georgia,serif;max-width:760px;margin:40px auto;padding:0 20px;line-height:1.65;color:#1a1a1a}h1{line-height:1.2}code{background:#f2f2f2;padding:1px 5px;border-radius:4px;font-size:.9em}pre{background:#111;color:#eee;padding:14px;border-radius:8px;overflow:auto}.meta{color:#666;font-family:sans-serif;font-size:.9em}a{color:#0b6e4f}</style></head><body>
+<p class="meta">Long Tail Bonus Bounty entry — build story · 19 December 2026 · by Ryugujiken (Drakenkun81)<br>
+Live: <a href="https://taillens.vercel.app">TailLens</a> · <a href="https://tailagent-ryugujiken.vercel.app">TailAgent</a> ·
+Code: <a href="https://github.com/Drakenkun81/taillens">github.com/Drakenkun81/taillens</a> · <a href="https://github.com/Drakenkun81/tailagent">github.com/Drakenkun81/tailagent</a><br>
+Disclosure: built and written with AI assistance under my direction; the decisions and opinions are mine. Nothing here is financial advice. Data by CoinGecko API.</p>
+
+<h1>The Long Tail Doesn't Need More Tabs — It Needs Memory</h1>
+<p><em>Building TailLens and TailAgent for the CoinGecko × Superteam Long Tail Hackathon, and why one API surface was enough for both a dashboard and an agent.</em></p>
+
+<p>Every day, thousands of new tokens are born on Solana. Most of them will be dead within a week — liquidity drained, volume gone, chart flatlined. If you research this long tail today, your workflow is a dozen DEX-screener tabs, each showing you a token's present tense and none of them showing you its context. A pool was created four minutes ago. Is that normal? Is its turnover already abnormal? How many of yesterday's newborns are still alive?</p>
+<p>That missing context is what I built for. During the Long Tail Hackathon (1–15 December 2026) I shipped two products on the same data foundation: <strong>TailLens</strong>, a radar for newborn Solana pools (Analytics, Data &amp; Media track), and <strong>TailAgent</strong>, a research agent that writes due-diligence memos where every number cites the endpoint it came from (AI Agents track). This is the story of the stack decisions behind them — and the one rule that shaped both: <strong>never invent a number, and never treat missing data as safe.</strong></p>
+
+<h2>TailLens: a radar with a memory</h2>
+<p>TailLens answers one question: <em>this token was just born — how does its birth compare to the thousands of others this week, and is anything about it already abnormal?</em></p>
+<ul>
+<li><strong>Birth Radar</strong> — the newest Solana pools as a live feed, filterable by DEX and launchpad (Pump.fun, LetsBonk, Raydium, Meteora, Orca), with age, price, liquidity, and 1h/24h volume per pool.</li>
+<li><strong>Anomaly Flags</strong> — rules computed from the API's own fields, each flag displaying its raw numbers: extreme turnover (24h volume ≥ 3× liquidity), volume spike (last hour ≥ 4× the average hour), thin liquidity (under $1,000), extreme 1h moves (±50%), sell pressure, concentrated holders (top 10 &gt; 50% — only when the API actually provides holder distribution; otherwise the flag is omitted, never guessed), plus honeypot and mint/freeze-authority warnings from the token-info security fields.</li>
+<li><strong>Survival Tracker</strong> — the feature I care about most. A daily snapshot job records each day's newborn-pool cohort. A token counts as <em>survived</em> when at least one of its pools still holds ≥ $1,000 of liquidity at the reading date. Day-7 and day-30 readings are computed live against the stored cohort. A cohort younger than seven days honestly shows "lands &lt;date&gt;" instead of a number. Survival is measured by waiting — it is never fabricated or back-filled. In a hackathon, the temptation to fake a chart is real; a survival curve you invented is worse than no curve at all, because the entire product is the credibility of that measurement.</li>
+<li><strong>Narrative Rotation</strong> — CoinGecko category market-cap share with a 24h gainers/losers pulse, labeled honestly as market-wide data rather than Solana-only.</li>
+</ul>
+
+<h2>TailAgent: an agent whose most important word is "unavailable"</h2>
+<p>TailAgent takes a ticker, a name, or a Solana mint address and runs a multi-step research loop: resolve the token, check the market (price, market cap, 24h/7d/30d moves, volume-to-market-cap ratio), explain <em>why</em> it moved by comparing its 24h move against its category's, then verify the onchain reality — DEX pools, total liquidity, holder count, top-10 concentration, GT trust score — and finish with a 0–100 risk score from explicit, inspectable rules.</p>
+<p>The design choice that mattered: <strong>every figure in the memo cites the endpoint it came from, and if data is unavailable, the memo says so.</strong> An AI agent researching memecoins is a hallucination machine waiting to happen. Grounding each claim in a named API response turns the agent from a storyteller into an auditor. The risk score is deliberately boring — fixed rules, raw numbers printed next to every flag — because a score you can't inspect is just an opinion with decimals.</p>
+
+<h2>Why the CoinGecko API was the whole stack</h2>
+<p>I explored the obvious alternatives. DEX aggregators give you pools but not market context. Social-signal APIs give you attention but not liquidity. Building my own indexer for a two-week hackathon was never serious. What I needed was one surface that covered both halves of the problem: <strong>market data</strong> (prices, categories, trending) and <strong>onchain data</strong> (pools, holders, security flags, OHLCV, trades) — because the interesting questions in the long tail live exactly at the seam between the two. "Why did it move?" is a category question. "Can I actually exit?" is a pool-liquidity question. CoinGecko's API is, to my knowledge, the only one where both answers come from the same key, the same response conventions, and the same attribution line.</p>
+<p>The endpoints that did the heavy lifting:</p>
+<pre>/onchain/networks/solana/pools/megafilter   → Birth Radar + cohort snapshots
+/onchain/networks/solana/new_pools          → Birth Radar (keyless mode)
+/onchain/networks/solana/trending_pools     → anomaly board
+/onchain/networks/solana/tokens/{addr}/info → holders, security, GT score
+/onchain/networks/solana/tokens/{addr}/pools→ survival checks, liquidity
+/onchain/networks/solana/pools/{addr}/ohlcv → charts
+/coins/categories, /global, /search         → narrative + agent resolution</pre>
+<p>Three implementation decisions I'd repeat:</p>
+<ol>
+<li><strong>Server-side only.</strong> All calls go through proxy routes; the API key never reaches the browser. This sounds basic, but hackathon demos leak keys constantly — and a leaked key rightly gets an entry disqualified.</li>
+<li><strong>Keyless fallback.</strong> Without a key, coins endpoints use the public API and onchain endpoints fall back to the public GeckoTerminal API — the same CoinGecko onchain surface with identical response shapes. Anyone can clone the repo and run the full product; paid-only endpoints (megafilter) report a clear "connect API key" state instead of failing silently. Graceful degradation is a feature, not an apology.</li>
+<li><strong>Attribution everywhere.</strong> "Data by CoinGecko API" in the header, footer, and per-panel notes. If your product is built on someone else's data, saying so on every screen is both honest and good business.</li>
+</ol>
+
+<h2>What I learned</h2>
+<p><strong>The long tail is a data-honesty problem before it is a data problem.</strong> The API will happily tell you a pool has $40 of liquidity and three holders. The product decision is what you do with that: hide it, average it away, or print it next to a red flag. Both of my builds chose to print it. In a market where most tokens die, the most valuable interface is the one that shows you the corpse count.</p>
+<p><strong>Memory beats real-time.</strong> Anyone can stream new pools. Almost nobody records cohorts and waits seven days to grade them. The Survival Tracker's snapshots are unglamorous — a JSON file per day — but they compound into the one dataset a screener tab can't give you.</p>
+<p><strong>Agents need receipts.</strong> If I build another research agent, the citation-per-number rule stays. It constrained the writing, slowed the memo down, and made the output trustworthy enough to act on. That trade is worth it every time.</p>
+
+<h2>Try it</h2>
+<p>TailLens: <a href="https://taillens.vercel.app">taillens.vercel.app</a> · TailAgent: <a href="https://tailagent-ryugujiken.vercel.app">tailagent-ryugujiken.vercel.app</a><br>
+Code: <a href="https://github.com/Drakenkun81/taillens">github.com/Drakenkun81/taillens</a> · <a href="https://github.com/Drakenkun81/tailagent">github.com/Drakenkun81/tailagent</a><br>
+Demos: <a href="https://youtu.be/ZQUtbfTd17w">TailLens</a> · <a href="https://youtu.be/fxYiUCahmXs">TailAgent</a></p>
+<p>Built by Ryugujiken (Drakenkun81) for the Long Tail Hackathon — CoinGecko API × Superteam. Data by CoinGecko API. Not financial advice.</p>
+</body></html>
